@@ -60,10 +60,7 @@
       font-weight: 600;
       cursor: pointer;
     }
-    button.primary {
-      background: var(--accent-dark);
-      border-color: var(--accent);
-    }
+    button.primary { background: var(--accent-dark); border-color: var(--accent); }
     button.danger {
       background: rgba(248, 113, 113, 0.15);
       border-color: var(--danger);
@@ -87,14 +84,9 @@
       flex-wrap: wrap;
       gap: 6px;
     }
-    .controls {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      margin-bottom: 14px;
-    }
+    .controls { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
     .search-row { display: flex; gap: 8px; }
-    input, select, textarea {
+    input, select {
       width: 100%;
       background: var(--surface);
       color: var(--text);
@@ -104,12 +96,7 @@
       font-size: 0.95rem;
     }
     .search-row select { width: 150px; flex-shrink: 0; }
-    .tabs {
-      display: flex;
-      gap: 6px;
-      overflow-x: auto;
-      padding-bottom: 4px;
-    }
+    .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
     .tab {
       white-space: nowrap;
       padding: 7px 12px;
@@ -119,11 +106,7 @@
       border: 1px solid var(--border);
       color: var(--muted);
     }
-    .tab.active {
-      background: var(--accent-dark);
-      color: #fff;
-      border-color: var(--accent);
-    }
+    .tab.active { background: var(--accent-dark); color: #fff; border-color: var(--accent); }
     .list { display: flex; flex-direction: column; gap: 10px; }
     .card {
       background: var(--surface);
@@ -207,6 +190,7 @@
       padding: 8px;
       max-height: 110px;
       overflow-y: auto;
+      white-space: pre-line;
     }
     .toast {
       position: fixed;
@@ -238,7 +222,7 @@
   <main class="container">
     <div class="stats">
       <span id="statsCount">0 livre</span>
-      <span id="statsBackup">Dernière sauvegarde : jamais</span>
+      <span id="statsBackup">Dernier export : jamais</span>
     </div>
 
     <div class="controls">
@@ -340,47 +324,36 @@
         <option value="bibliotheque">→ Biblio</option>
         <option value="wishlist">→ Wishlist</option>
       </select>
-      <input id="manualIsbnInput" placeholder="Tester un ISBN (ex : 9782070360024)" />
+      <input id="manualIsbnInput" placeholder="ISBN (ex : 9782070360024)" />
       <button id="btnManualIsbn" class="primary small">OK</button>
     </div>
     <div id="scanLog" class="scan-log">Prêt à scanner un code-barres EAN-13…</div>
   </dialog>
 
-  <!-- Modale sauvegarde -->
+  <!-- Modale sauvegarde (CSV Excel & JSON) -->
   <dialog id="backupDialog">
     <div class="modal-head">
-      <h2>Sauvegarde & Synchro</h2>
+      <h2>Sauvegarde</h2>
       <button class="small" onclick="backupDialog.close()">✕</button>
     </div>
     <div class="form-grid">
-      <div>
-        <label for="gsUrl">URL Google Apps Script (/exec)</label>
-        <input id="gsUrl" placeholder="https://script.google.com/macros/s/…/exec" />
+      <p style="font-size:0.88rem; color:var(--muted); line-height:1.45;">
+        Les livres sont stockés sur ce téléphone. Exporte un fichier CSV (ouvrable dans Excel / Google Sheets) ou JSON pour sauvegarder ou transférer.
+      </p>
+      <div class="row-2">
+        <button id="btnExportCsv" class="primary">Exporter Excel (.csv)</button>
+        <button id="btnExportJson">Exporter JSON</button>
       </div>
-      <div>
-        <label for="gsToken">SECRET_TOKEN</label>
-        <input id="gsToken" type="password" placeholder="Ton mot de passe secret" />
+      <div class="row-2">
+        <button id="btnImportCsv">Importer .csv</button>
+        <button id="btnImportJson">Importer .json</button>
       </div>
-      <label style="display:flex; align-items:center; gap:8px; color:var(--text);">
-        <input id="gsAuto" type="checkbox" style="width:auto;" />
-        Sauvegarde auto après chaque modification
-      </label>
-      <div style="display:flex; gap:8px;">
-        <button id="btnSaveSettings" class="primary" style="flex:1;">Enregistrer</button>
-        <button id="btnSyncNow" style="flex:1;">Envoyer vers Sheet</button>
-      </div>
-      <hr style="border:none; border-top:1px solid var(--border); margin:6px 0;" />
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button id="btnExportCsv" style="flex:1;">Export CSV</button>
-        <button id="btnExportJson" style="flex:1;">Export JSON</button>
-        <button id="btnImportJson" style="flex:1;">Import JSON</button>
-        <input id="importFile" type="file" accept=".json" style="display:none;" />
-      </div>
+      <input id="importCsvFile" type="file" accept=".csv,text/csv" style="display:none;" />
+      <input id="importJsonFile" type="file" accept=".json,application/json" style="display:none;" />
     </div>
   </dialog>
 
   <script>
-    // --- Service Worker & Install Prompt ---
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js").catch(() => {});
@@ -402,7 +375,6 @@
       btnInstall.style.display = "none";
     });
 
-    // --- IndexedDB ---
     const DB_NAME = "ma-bibliotheque-db";
     const STORE = "books";
     let db = null;
@@ -414,24 +386,19 @@
         const req = indexedDB.open(DB_NAME, 1);
         req.onupgradeneeded = () => {
           const d = req.result;
-          if (!d.objectStoreNames.contains(STORE)) {
-            d.createObjectStore(STORE, { keyPath: "id" });
-          }
+          if (!d.objectStoreNames.contains(STORE)) d.createObjectStore(STORE, { keyPath: "id" });
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
       });
     }
-
     function dbGetAll() {
       return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE, "readonly");
-        const req = tx.objectStore(STORE).getAll();
+        const req = db.transaction(STORE, "readonly").objectStore(STORE).getAll();
         req.onsuccess = () => resolve(req.result || []);
         req.onerror = () => reject(req.error);
       });
     }
-
     function dbPut(book) {
       return new Promise((resolve, reject) => {
         const tx = db.transaction(STORE, "readwrite");
@@ -440,7 +407,6 @@
         tx.onerror = () => reject(tx.error);
       });
     }
-
     function dbDelete(id) {
       return new Promise((resolve, reject) => {
         const tx = db.transaction(STORE, "readwrite");
@@ -450,7 +416,6 @@
       });
     }
 
-    // --- Utilitaires ---
     function normalize(str) {
       return (str || "")
         .toLowerCase()
@@ -459,7 +424,6 @@
         .replace(/[^a-z0-9]+/g, "_")
         .replace(/^_|_$/g, "");
     }
-
     function makeWorkId(titre, auteurs, isbnFallback) {
       const t = normalize(titre);
       const a = normalize((auteurs || "").split(",")[0]);
@@ -467,7 +431,6 @@
       if (t) return t;
       return `isbn_${normalize(isbnFallback || Date.now().toString())}`;
     }
-
     function toast(msg, isError = false) {
       const el = document.getElementById("toast");
       el.textContent = msg;
@@ -476,26 +439,20 @@
       clearTimeout(toast._t);
       toast._t = setTimeout(() => (el.style.display = "none"), 2800);
     }
-
-    function getSettings() {
-      try {
-        return JSON.parse(localStorage.getItem("biblio_settings") || "{}");
-      } catch {
-        return {};
-      }
+    function escapeHtml(s) {
+      return String(s || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
     }
 
-    function saveSettings(s) {
-      localStorage.setItem("biblio_settings", JSON.stringify(s));
-    }
-
-    // --- Rendu ---
     function updateGenreFilter() {
       const sel = document.getElementById("genreFilter");
       const current = sel.value;
       const genres = [...new Set(books.map((b) => (b.genre || "").trim()).filter(Boolean))].sort();
       sel.innerHTML = `<option value="">Tous genres</option>` +
-        genres.map((g) => `<option value="${g.replace(/"/g, "&quot;")}">${g}</option>`).join("");
+        genres.map((g) => `<option value="${escapeHtml(g)}">${escapeHtml(g)}</option>`).join("");
       sel.value = current;
     }
 
@@ -516,9 +473,9 @@
 
       document.getElementById("statsCount").textContent =
         `${books.length} livre${books.length > 1 ? "s" : ""} (${filtered.length} affiché${filtered.length > 1 ? "s" : ""})`;
-      const lastSync = localStorage.getItem("biblio_last_sync");
+      const lastExport = localStorage.getItem("biblio_last_export");
       document.getElementById("statsBackup").textContent =
-        lastSync ? `Dernière sauvegarde : ${new Date(lastSync).toLocaleString("fr-FR")}` : "Dernière sauvegarde : jamais";
+        lastExport ? `Dernier export : ${new Date(lastExport).toLocaleString("fr-FR")}` : "Dernier export : jamais";
 
       const list = document.getElementById("bookList");
       if (filtered.length === 0) {
@@ -534,6 +491,7 @@
             : `<span class="badge">Bibliothèque</span>`;
         const genreBadge = b.genre ? `<span class="badge">${escapeHtml(b.genre)}</span>` : "";
         const enrichBadge = !b.enrichi ? `<span class="badge enrich">À enrichir</span>` : "";
+        const idEsc = b.id.replace(/'/g, "\\'");
 
         return `
           <div class="card">
@@ -543,23 +501,14 @@
               <div class="badges">${statusBadge}${genreBadge}${enrichBadge}</div>
             </div>
             <div class="card-actions">
-              <button class="small" onclick="editBook('${b.id.replace(/'/g, "\\'")}')">Éditer</button>
-              ${b.statut === "prete" ? `<button class="small" onclick="markReturned('${b.id.replace(/'/g, "\\'")}')">Rendu</button>` : ""}
+              <button class="small" onclick="editBook('${idEsc}')">Éditer</button>
+              ${b.statut === "prete" ? `<button class="small" onclick="markReturned('${idEsc}')">Rendu</button>` : ""}
             </div>
           </div>
         `;
       }).join("");
     }
 
-    function escapeHtml(s) {
-      return String(s || "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;");
-    }
-
-    // --- Actions livres ---
     const bookDialog = document.getElementById("bookDialog");
     const bookStatus = document.getElementById("bookStatus");
     bookStatus.addEventListener("change", () => {
@@ -602,10 +551,8 @@
       books = await dbGetAll();
       render();
       toast("Marqué comme rendu");
-      maybeAutoSync();
     };
 
-    document.getElementById("bookDeleteBtn")?.remove();
     document.getElementById("btnDeleteBook").addEventListener("click", async () => {
       const id = document.getElementById("bookId").value;
       if (!id) return;
@@ -614,7 +561,6 @@
       bookDialog.close();
       render();
       toast("Livre supprimé");
-      maybeAutoSync();
     });
 
     document.getElementById("bookForm").addEventListener("submit", async (e) => {
@@ -632,7 +578,7 @@
         return;
       }
 
-      const book = {
+      await dbPut({
         id,
         titre,
         auteurs,
@@ -644,17 +590,14 @@
         isbn_source,
         enrichi: Boolean(titre && auteurs),
         updatedAt: new Date().toISOString()
-      };
+      });
 
-      await dbPut(book);
       books = await dbGetAll();
       bookDialog.close();
       render();
       toast("Enregistré");
-      maybeAutoSync();
     });
 
-    // --- Filtres ---
     document.getElementById("searchInput").addEventListener("input", render);
     document.getElementById("genreFilter").addEventListener("change", render);
     document.querySelectorAll("#statusTabs .tab").forEach((btn) => {
@@ -666,9 +609,7 @@
       });
     });
 
-    // --- Lookup ISBN (Open Library puis Google Books) ---
     async function fetchBookByIsbn(isbn) {
-      // 1. Open Library
       try {
         const res = await fetch(`https://openlibrary.org/api/books?bibkeys=ISBN:${isbn}&format=json&jscmd=data`);
         if (res.ok) {
@@ -683,8 +624,6 @@
           }
         }
       } catch {}
-
-      // 2. Google Books
       try {
         const res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(isbn)}`);
         if (res.ok) {
@@ -699,7 +638,6 @@
           }
         }
       } catch {}
-
       return null;
     }
 
@@ -720,54 +658,36 @@
       if (meta) {
         const id = makeWorkId(meta.titre, meta.auteurs, isbn);
         if (books.some((b) => b.id === id)) {
-          log.textContent = `Déjà dans la liste : ${meta.titre}\n` + log.textContent;
+          log.textContent = `Déjà présent : ${meta.titre}\n` + log.textContent;
           toast(`Déjà présent : ${meta.titre}`, true);
           return;
         }
         await dbPut({
-          id,
-          titre: meta.titre,
-          auteurs: meta.auteurs,
-          genre: meta.genre,
-          statut,
-          pret: null,
-          isbn_source: isbn,
-          enrichi: true,
-          updatedAt: new Date().toISOString()
+          id, titre: meta.titre, auteurs: meta.auteurs, genre: meta.genre,
+          statut, pret: null, isbn_source: isbn, enrichi: true, updatedAt: new Date().toISOString()
         });
         log.textContent = `Ajouté : ${meta.titre}\n` + log.textContent;
         toast(`Ajouté : ${meta.titre}`);
       } else {
-        const id = `isbn_${isbn}`;
         await dbPut({
-          id,
-          titre: `ISBN ${isbn}`,
-          auteurs: "",
-          genre: "",
-          statut,
-          pret: null,
-          isbn_source: isbn,
-          enrichi: false,
-          updatedAt: new Date().toISOString()
+          id: `isbn_${isbn}`, titre: `ISBN ${isbn}`, auteurs: "", genre: "",
+          statut, pret: null, isbn_source: isbn, enrichi: false, updatedAt: new Date().toISOString()
         });
-        log.textContent = `Introuvable → ajouté dans « À enrichir » (${isbn})\n` + log.textContent;
+        log.textContent = `Introuvable → À enrichir (${isbn})\n` + log.textContent;
         toast("Ajouté dans « À enrichir »");
       }
 
       books = await dbGetAll();
       render();
-      maybeAutoSync();
     }
 
-    // --- Caméra / ZXing ---
     const scanDialog = document.getElementById("scanDialog");
     let codeReader = null;
-
     document.getElementById("btnScan").addEventListener("click", async () => {
       scanDialog.showModal();
       const video = document.getElementById("video");
       if (!window.ZXing) {
-        document.getElementById("scanLog").textContent = "Librairie scan non chargée — utilise le champ manuel.";
+        document.getElementById("scanLog").textContent = "Scan indisponible — utilise le champ manuel.";
         return;
       }
       try {
@@ -779,75 +699,18 @@
         document.getElementById("scanLog").textContent = "Caméra indisponible : " + err.message;
       }
     });
-
     document.getElementById("btnCloseScan").addEventListener("click", () => {
-      if (codeReader) {
-        codeReader.reset();
-        codeReader = null;
-      }
+      if (codeReader) { codeReader.reset(); codeReader = null; }
       scanDialog.close();
     });
-
     document.getElementById("btnManualIsbn").addEventListener("click", () => {
       const val = document.getElementById("manualIsbnInput").value.trim();
-      if (val) {
-        handleScannedIsbn(val);
-        document.getElementById("manualIsbnInput").value = "";
-      }
+      if (val) { handleScannedIsbn(val); document.getElementById("manualIsbnInput").value = ""; }
     });
 
-    // --- Sauvegarde & Google Sheets ---
     const backupDialog = document.getElementById("backupDialog");
-    document.getElementById("btnBackup").addEventListener("click", () => {
-      const s = getSettings();
-      document.getElementById("gsUrl").value = s.url || "";
-      document.getElementById("gsToken").value = s.token || "";
-      document.getElementById("gsAuto").checked = Boolean(s.auto);
-      backupDialog.showModal();
-    });
+    document.getElementById("btnBackup").addEventListener("click", () => backupDialog.showModal());
 
-    document.getElementById("btnSaveSettings").addEventListener("click", () => {
-      saveSettings({
-        url: document.getElementById("gsUrl").value.trim(),
-        token: document.getElementById("gsToken").value.trim(),
-        auto: document.getElementById("gsAuto").checked
-      });
-      toast("Paramètres enregistrés");
-    });
-
-    async function syncToSheet(silent = false) {
-      const s = getSettings();
-      if (!s.url || !s.token) {
-        if (!silent) toast("Renseigne l'URL et le token", true);
-        return;
-      }
-      try {
-        const res = await fetch(s.url, {
-          method: "POST",
-          headers: { "Content-Type": "text/plain;charset=utf-8" },
-          body: JSON.stringify({ token: s.token, books })
-        });
-        const data = await res.json();
-        if (data.ok) {
-          localStorage.setItem("biblio_last_sync", new Date().toISOString());
-          render();
-          if (!silent) toast(`Sauvegardé (${data.count} livres)`);
-        } else {
-          if (!silent) toast(data.error || "Erreur Sheets", true);
-        }
-      } catch (err) {
-        if (!silent) toast("Échec synchro Sheets", true);
-      }
-    }
-
-    function maybeAutoSync() {
-      const s = getSettings();
-      if (s.auto && s.url && s.token) syncToSheet(true);
-    }
-
-    document.getElementById("btnSyncNow").addEventListener("click", () => syncToSheet(false));
-
-    // Export / Import
     function downloadFile(name, content, type) {
       const blob = new Blob([content], { type });
       const a = document.createElement("a");
@@ -855,10 +718,13 @@
       a.download = name;
       a.click();
       URL.revokeObjectURL(a.href);
+      localStorage.setItem("biblio_last_export", new Date().toISOString());
+      render();
     }
 
     document.getElementById("btnExportJson").addEventListener("click", () => {
       downloadFile(`bibliotheque-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(books, null, 2), "application/json");
+      toast("Export JSON téléchargé");
     });
 
     document.getElementById("btnExportCsv").addEventListener("click", () => {
@@ -868,10 +734,11 @@
         b.id, b.titre, b.auteurs, b.genre, b.statut, b.pret?.qui || "", b.pret?.date || "", b.isbn_source, b.enrichi ? "oui" : "non", b.updatedAt
       ].map(esc).join(";"));
       downloadFile(`bibliotheque-${new Date().toISOString().slice(0, 10)}.csv`, "\uFEFF" + [headers.join(";"), ...rows].join("\n"), "text/csv;charset=utf-8");
+      toast("Export CSV téléchargé");
     });
 
-    document.getElementById("btnImportJson").addEventListener("click", () => document.getElementById("importFile").click());
-    document.getElementById("importFile").addEventListener("change", async (e) => {
+    document.getElementById("btnImportJson").addEventListener("click", () => document.getElementById("importJsonFile").click());
+    document.getElementById("importJsonFile").addEventListener("change", async (e) => {
       const file = e.target.files[0];
       if (!file) return;
       try {
@@ -882,14 +749,79 @@
         }
         books = await dbGetAll();
         render();
-        toast(`${imported.length} entrées importées`);
+        toast(`${imported.length} entrée(s) importée(s)`);
       } catch {
         toast("Fichier JSON invalide", true);
       }
       e.target.value = "";
     });
 
-    // --- Init ---
+    function parseCsvLine(line, sep) {
+      const out = [];
+      let cur = "", inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQuotes = !inQuotes;
+        } else if (ch === sep && !inQuotes) {
+          out.push(cur); cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur);
+      return out;
+    }
+
+    document.getElementById("btnImportCsv").addEventListener("click", () => document.getElementById("importCsvFile").click());
+    document.getElementById("importCsvFile").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const text = (await file.text()).replace(/^\uFEFF/, "");
+        const lines = text.split(/\r?\n/).filter((l) => l.trim());
+        if (lines.length < 2) throw new Error("Vide");
+        const sep = lines[0].includes(";") ? ";" : ",";
+        const headers = parseCsvLine(lines[0], sep).map((h) => h.trim());
+        const idx = (name) => headers.indexOf(name);
+
+        let count = 0;
+        for (let i = 1; i < lines.length; i++) {
+          const cols = parseCsvLine(lines[i], sep);
+          const titre = (cols[idx("titre")] || "").trim();
+          const auteurs = (cols[idx("auteurs")] || "").trim();
+          const isbn_source = (cols[idx("isbn_source")] || "").trim();
+          const id = (cols[idx("id_oeuvre")] || "").trim() || makeWorkId(titre, auteurs, isbn_source);
+          if (!titre && !isbn_source) continue;
+
+          const statutRaw = (cols[idx("statut")] || "bibliotheque").trim();
+          const statut = ["bibliotheque", "wishlist", "prete"].includes(statutRaw) ? statutRaw : "bibliotheque";
+          const pretQui = (cols[idx("pret_qui")] || "").trim();
+          const pretDate = (cols[idx("pret_date")] || "").trim();
+
+          await dbPut({
+            id,
+            titre: titre || `ISBN ${isbn_source}`,
+            auteurs,
+            genre: (cols[idx("genre")] || "").trim(),
+            statut,
+            pret: statut === "prete" && (pretQui || pretDate) ? { qui: pretQui, date: pretDate } : null,
+            isbn_source,
+            enrichi: (cols[idx("enrichi")] || "").toLowerCase() === "oui" || Boolean(titre && auteurs),
+            updatedAt: (cols[idx("maj_le")] || "").trim() || new Date().toISOString()
+          });
+          count++;
+        }
+        books = await dbGetAll();
+        render();
+        toast(`${count} ligne(s) importée(s)`);
+      } catch {
+        toast("CSV invalide ou mal encodé", true);
+      }
+      e.target.value = "";
+    });
+
     (async () => {
       db = await openDB();
       books = await dbGetAll();
