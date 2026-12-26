@@ -12,7 +12,6 @@
   <link rel="icon" type="image/svg+xml" href="./icon.svg" />
   <link rel="apple-touch-icon" href="./icon.svg" />
   <script src="https://unpkg.com/@zxing/library@0.21.3/umd/index.min.js" defer></script>
-  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
   <style>
     :root {
       --bg: #0f172a;
@@ -87,7 +86,7 @@
     }
     .controls { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
     .search-row { display: flex; gap: 8px; }
-    input, select, textarea {
+    input, select {
       width: 100%;
       background: var(--surface);
       color: var(--text);
@@ -189,9 +188,24 @@
       border: 1px solid var(--border);
       border-radius: 8px;
       padding: 8px;
-      max-height: 110px;
+      max-height: 120px;
       overflow-y: auto;
       white-space: pre-line;
+    }
+    .lookup-results {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 180px;
+      overflow-y: auto;
+    }
+    .lookup-item {
+      text-align: left;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.84rem;
     }
     .toast {
       position: fixed;
@@ -250,7 +264,7 @@
     <button id="btnAdd">+ Ajouter</button>
   </div>
 
-  <!-- Modale ajout / édition + OCR couverture -->
+  <!-- Modale ajout / édition + recherche rapide titre/auteur -->
   <dialog id="bookDialog">
     <div class="modal-head">
       <h2 id="bookDialogTitle">Ajouter un livre</h2>
@@ -258,11 +272,11 @@
     </div>
     <form id="bookForm" class="form-grid">
       <input type="hidden" id="bookId" />
-      <div style="display:flex; gap:8px; align-items:center;">
-        <button type="button" id="btnOcrCover" class="small" style="flex:1;">📷 Lire couverture (OCR)</button>
-        <input id="ocrFileInput" type="file" accept="image/*" capture="environment" style="display:none;" />
+      <div style="display:flex; gap:8px;">
+        <input id="quickLookupInput" placeholder="Recherche rapide titre + auteur…" />
+        <button type="button" id="btnQuickLookup" class="small">Chercher</button>
       </div>
-      <div id="ocrStatus" style="font-size:0.78rem; color:var(--muted); display:none;"></div>
+      <div id="lookupResults" class="lookup-results" style="display:none;"></div>
       <div>
         <label for="bookTitle">Titre *</label>
         <input id="bookTitle" required placeholder="Ex : 1984" />
@@ -381,25 +395,37 @@
       btnInstall.style.display = "none";
     });
 
-    // --- Bip de confirmation (Web Audio API) ---
+    // --- Sons distincts (ajouté vs non reconnu/doublon) ---
     let audioCtx = null;
-    function playBeep(ok = true) {
-      try {
-        const AudioContext = window.AudioContext || window.webkitAudioContext;
-        if (!AudioContext) return;
-        if (!audioCtx) audioCtx = new AudioContext();
-        if (audioCtx.state === "suspended") audioCtx.resume();
-        const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = ok ? "sine" : "triangle";
-        osc.frequency.value = ok ? 880 : 320;
-        gain.gain.setValueAtTime(0.08, audioCtx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.14);
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
-        osc.start();
-        osc.stop(audioCtx.currentTime + 0.15);
-      } catch {}
+    function getAudioCtx() {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return null;
+      if (!audioCtx) audioCtx = new Ctx();
+      if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+      return audioCtx;
+    }
+    function playTone(freq, startOffset, duration, type = "sine", gainVal = 0.09) {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const now = ctx.currentTime + startOffset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(gainVal, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.01);
+    }
+    function playAddedSound() {
+      playTone(880, 0, 0.09, "sine", 0.09);
+      playTone(1174.66, 0.1, 0.14, "sine", 0.1);
+    }
+    function playNotFoundSound() {
+      playTone(340, 0, 0.13, "sawtooth", 0.06);
+      playTone(210, 0.14, 0.2, "sawtooth", 0.06);
     }
 
     // --- IndexedDB ---
@@ -529,7 +555,7 @@
               <div class="badges">${statusBadge}${genreBadge}${enrichBadge}</div>
             </div>
             <div class="card-actions">
-              <button class="small" onclick="editBook('${idEsc}')">Éditer</button>
+              <button class="small" onclick="editBook('${idEsc}')">${!b.enrichi ? "Chercher / Éditer" : "Éditer"}</button>
               ${b.statut === "prete" ? `<button class="small" onclick="markReturned('${idEsc}')">Rendu</button>` : ""}
             </div>
           </div>
@@ -537,11 +563,10 @@
       }).join("");
     }
 
-    // --- Modale ajout / édition + OCR ---
+    // --- Modale ajout / édition + recherche rapide titre/auteur ---
     const bookDialog = document.getElementById("bookDialog");
     const bookStatus = document.getElementById("bookStatus");
-    const ocrStatus = document.getElementById("ocrStatus");
-    const ocrFileInput = document.getElementById("ocrFileInput");
+    const lookupResults = document.getElementById("lookupResults");
 
     bookStatus.addEventListener("change", () => {
       document.getElementById("loanFields").style.display = bookStatus.value === "prete" ? "grid" : "none";
@@ -553,62 +578,95 @@
       document.getElementById("bookId").value = "";
       document.getElementById("loanFields").style.display = "none";
       document.getElementById("btnDeleteBook").style.display = "none";
-      ocrStatus.style.display = "none";
+      lookupResults.style.display = "none";
+      lookupResults.innerHTML = "";
       bookDialog.showModal();
     });
 
     window.editBook = (id) => {
       const b = books.find((x) => x.id === id);
       if (!b) return;
-      document.getElementById("bookDialogTitle").textContent = "Modifier le livre";
+      document.getElementById("bookDialogTitle").textContent = !b.enrichi ? "Compléter le livre" : "Modifier le livre";
       document.getElementById("bookId").value = b.id;
-      document.getElementById("bookTitle").value = b.titre || "";
+      document.getElementById("bookTitle").value = b.enrichi ? (b.titre || "") : "";
       document.getElementById("bookAuthors").value = b.auteurs || "";
       document.getElementById("bookGenre").value = b.genre || "";
       document.getElementById("bookStatus").value = b.statut || "bibliotheque";
       document.getElementById("loanWho").value = b.pret?.qui || "";
       document.getElementById("loanDate").value = b.pret?.date || "";
       document.getElementById("bookIsbn").value = b.isbn_source || "";
+      document.getElementById("quickLookupInput").value = b.isbn_source ? `isbn ${b.isbn_source}` : (b.titre || "");
       document.getElementById("loanFields").style.display = b.statut === "prete" ? "grid" : "none";
       document.getElementById("btnDeleteBook").style.display = "inline-block";
-      ocrStatus.style.display = "none";
+      lookupResults.style.display = "none";
+      lookupResults.innerHTML = "";
       bookDialog.showModal();
     };
 
-    document.getElementById("btnOcrCover").addEventListener("click", () => ocrFileInput.click());
-    ocrFileInput.addEventListener("change", async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      if (!window.Tesseract) {
-        toast("OCR non chargé (connexion requise au 1er essai)", true);
+    document.getElementById("btnQuickLookup").addEventListener("click", async () => {
+      const query = document.getElementById("quickLookupInput").value.trim();
+      if (!query) return;
+      lookupResults.style.display = "flex";
+      lookupResults.innerHTML = `<div class="lookup-item">Recherche…</div>`;
+
+      const candidates = [];
+      try {
+        const res = await fetch(`https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=5`);
+        if (res.ok) {
+          const data = await res.json();
+          for (const d of (data.docs || [])) {
+            if (d.title) {
+              candidates.push({
+                titre: d.title,
+                auteurs: (d.author_name || []).join(", "),
+                genre: (d.subject || [])[0] || ""
+              });
+            }
+          }
+        }
+      } catch {}
+
+      try {
+        const res = await fetch(`https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&maxResults=5`);
+        if (res.ok) {
+          const data = await res.json();
+          for (const item of (data.items || [])) {
+            const info = item.volumeInfo;
+            if (info?.title) {
+              candidates.push({
+                titre: info.title,
+                auteurs: (info.authors || []).join(", "),
+                genre: (info.categories || [])[0] || ""
+              });
+            }
+          }
+        }
+      } catch {}
+
+      if (candidates.length === 0) {
+        lookupResults.innerHTML = `<div class="lookup-item">Aucun résultat. Saisis le titre et l'auteur ci-dessous.</div>`;
         return;
       }
-      ocrStatus.style.display = "block";
-      ocrStatus.textContent = "Lecture de la couverture en cours…";
-      try {
-        const res = await Tesseract.recognize(file, "fra+eng");
-        const lines = (res.data?.text || "")
-          .split(/\r?\n/)
-          .map((l) => l.trim())
-          .filter((l) => l.length >= 2);
 
-        if (lines.length === 0) {
-          ocrStatus.textContent = "Aucun texte lisible détecté.";
-          return;
-        }
-        if (!document.getElementById("bookTitle").value.trim()) {
-          document.getElementById("bookTitle").value = lines[0];
-        }
-        if (!document.getElementById("bookAuthors").value.trim() && lines[1]) {
-          document.getElementById("bookAuthors").value = lines.slice(1, 3).join(" ");
-        }
-        ocrStatus.textContent = "Texte pré-rempli — vérifie avant d'enregistrer.";
-        playBeep(true);
-      } catch {
-        ocrStatus.textContent = "Erreur pendant la lecture OCR.";
-        playBeep(false);
-      }
-      e.target.value = "";
+      lookupResults.innerHTML = candidates.slice(0, 6).map((c, idx) => `
+        <button type="button" class="lookup-item" data-idx="${idx}">
+          <strong>${escapeHtml(c.titre)}</strong><br/>
+          <span style="color:var(--muted);">${escapeHtml(c.auteurs || "Auteur inconnu")}</span>
+        </button>
+      `).join("");
+
+      lookupResults.querySelectorAll(".lookup-item[data-idx]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const c = candidates[Number(btn.dataset.idx)];
+          document.getElementById("bookTitle").value = c.titre;
+          document.getElementById("bookAuthors").value = c.auteurs;
+          if (c.genre && !document.getElementById("bookGenre").value) {
+            document.getElementById("bookGenre").value = c.genre;
+          }
+          lookupResults.style.display = "none";
+          playAddedSound();
+        });
+      });
     });
 
     window.markReturned = async (id) => {
@@ -620,7 +678,7 @@
       await dbPut(b);
       books = await dbGetAll();
       render();
-      playBeep(true);
+      playAddedSound();
       toast("Marqué comme rendu");
     };
 
@@ -642,16 +700,20 @@
       const genre = document.getElementById("bookGenre").value.trim();
       const statut = document.getElementById("bookStatus").value;
       const isbn_source = document.getElementById("bookIsbn").value.trim();
-      const id = oldId || makeWorkId(titre, auteurs, isbn_source);
+      const newId = makeWorkId(titre, auteurs, isbn_source);
 
-      if (!oldId && books.some((b) => b.id === id)) {
-        playBeep(false);
+      if (!oldId && books.some((b) => b.id === newId)) {
+        playNotFoundSound();
         toast(`Déjà présent : ${titre}`, true);
         return;
       }
 
+      if (oldId && oldId !== newId) {
+        await dbDelete(oldId);
+      }
+
       await dbPut({
-        id,
+        id: newId,
         titre,
         auteurs,
         genre,
@@ -667,7 +729,7 @@
       books = await dbGetAll();
       bookDialog.close();
       render();
-      playBeep(true);
+      playAddedSound();
       toast("Enregistré");
     });
 
@@ -762,30 +824,6 @@
         }
       } catch {}
 
-      for (const isbn of candidates) {
-        try {
-          const prop = isbn.length === 13 ? "P212" : "P957";
-          const query = `
-            SELECT ?itemLabel ?authorLabel WHERE {
-              ?item wdt:${prop} "${isbn}".
-              OPTIONAL { ?item wdt:P50 ?author. }
-              SERVICE wikibase:label { bd:serviceParam wikibase:language "fr,en". }
-            } LIMIT 1`;
-          const res = await fetch(`https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(query)}`);
-          if (res.ok) {
-            const data = await res.json();
-            const row = data.results?.bindings?.[0];
-            if (row?.itemLabel?.value) {
-              return {
-                titre: row.itemLabel.value,
-                auteurs: row.authorLabel?.value || "",
-                genre: ""
-              };
-            }
-          }
-        } catch {}
-      }
-
       return null;
     }
 
@@ -807,7 +845,7 @@
         const id = makeWorkId(meta.titre, meta.auteurs, isbn);
         if (books.some((b) => b.id === id)) {
           log.textContent = `Déjà présent : ${meta.titre}\n` + log.textContent;
-          playBeep(false);
+          playNotFoundSound();
           toast(`Déjà présent : ${meta.titre}`, true);
           return;
         }
@@ -816,16 +854,23 @@
           statut, pret: null, isbn_source: isbn, enrichi: true, updatedAt: new Date().toISOString()
         });
         log.textContent = `Ajouté : ${meta.titre}\n` + log.textContent;
-        playBeep(true);
+        playAddedSound();
         toast(`Ajouté : ${meta.titre}`);
       } else {
+        const draftId = `isbn_${isbn}`;
         await dbPut({
-          id: `isbn_${isbn}`, titre: `ISBN ${isbn}`, auteurs: "", genre: "",
+          id: draftId, titre: `ISBN ${isbn}`, auteurs: "", genre: "",
           statut, pret: null, isbn_source: isbn, enrichi: false, updatedAt: new Date().toISOString()
         });
-        log.textContent = `Introuvable → À enrichir (${isbn})\n` + log.textContent;
-        playBeep(false);
-        toast("Ajouté dans « À enrichir »");
+        log.textContent = `Non reconnu (${isbn}) → ouvre « Chercher / Éditer » dans À enrichir\n` + log.textContent;
+        playNotFoundSound();
+        toast("ISBN non reconnu — à compléter", true);
+        stopScanner();
+        scanDialog.close();
+        books = await dbGetAll();
+        render();
+        window.editBook(draftId);
+        return;
       }
 
       books = await dbGetAll();
@@ -941,7 +986,7 @@
 
     document.getElementById("btnExportJson").addEventListener("click", () => {
       downloadFile(`bibliotheque-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(books, null, 2), "application/json");
-      playBeep(true);
+      playAddedSound();
       toast("Export JSON téléchargé");
     });
 
@@ -952,7 +997,7 @@
         b.id, b.titre, b.auteurs, b.genre, b.statut, b.pret?.qui || "", b.pret?.date || "", b.isbn_source, b.enrichi ? "oui" : "non", b.updatedAt
       ].map(esc).join(";"));
       downloadFile(`bibliotheque-${new Date().toISOString().slice(0, 10)}.csv`, "\uFEFF" + [headers.join(";"), ...rows].join("\n"), "text/csv;charset=utf-8");
-      playBeep(true);
+      playAddedSound();
       toast("Export CSV téléchargé");
     });
 
@@ -968,10 +1013,10 @@
         }
         books = await dbGetAll();
         render();
-        playBeep(true);
+        playAddedSound();
         toast(`${imported.length} entrée(s) importée(s)`);
       } catch {
-        playBeep(false);
+        playNotFoundSound();
         toast("Fichier JSON invalide", true);
       }
       e.target.value = "";
@@ -1036,10 +1081,10 @@
         }
         books = await dbGetAll();
         render();
-        playBeep(true);
+        playAddedSound();
         toast(`${count} ligne(s) importée(s)`);
       } catch {
-        playBeep(false);
+        playNotFoundSound();
         toast("CSV invalide ou mal encodé", true);
       }
       e.target.value = "";
